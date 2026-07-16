@@ -1309,6 +1309,13 @@ def run_conversation(
                 # prior behavior for those callers.
                 elif agent.provider == "moa" and not agent._has_stream_consumers():
                     _use_streaming = False
+                # Router: same rationale as the MoA branch above —
+                # RouterChatCompletions.create() also honors stream=True, but
+                # without a display/TTS consumer (quiet mode, subagents,
+                # health-check probes) there is nobody to receive the deltas,
+                # so keep the complete-response path.
+                elif agent.provider == "router" and not agent._has_stream_consumers():
+                    _use_streaming = False
                 elif not agent._has_stream_consumers():
                     # No display/TTS consumer. Still prefer streaming for
                     # health checking, but skip for Mock clients in tests
@@ -2176,6 +2183,15 @@ def run_conversation(
                     _agg_cost_provider = agent.provider
                     _agg_cost_base_url = agent.base_url
                     _agg_slot = getattr(_moa_client, "last_aggregator_slot", None) if _moa_client is not None else None
+                    if not _agg_slot:
+                        # Router path: agent.model/provider are likewise the
+                        # virtual preset name and "router", which have no
+                        # pricing entry. Price the turn at the REAL model the
+                        # router actually dispatched to this turn, read from
+                        # the RouterClient's resolved slot. Same rationale as
+                        # the MoA aggregator slot above, just no advisor cost
+                        # to add on top (router never fans out).
+                        _agg_slot = getattr(_moa_client, "last_route_slot", None) if _moa_client is not None else None
                     if _agg_slot and _agg_slot.get("model"):
                         _agg_cost_model = _agg_slot["model"]
                         _agg_cost_provider = _agg_slot.get("provider") or agent.provider

@@ -1744,6 +1744,14 @@ DEFAULT_CONFIG = {
             "timeout": 900,
             "extra_body": {},
         },
+        "router_turn": {
+            "provider": "auto",
+            "model": "",
+            "base_url": "",
+            "api_key": "",
+            "timeout": 900,
+            "extra_body": {},
+        },
     },
     
     "display": {
@@ -2317,6 +2325,45 @@ DEFAULT_CONFIG = {
                 ],
                 "aggregator": {"provider": "openrouter", "model": "anthropic/claude-opus-4.8"},
                 "max_tokens": 4096,
+                "enabled": True,
+            }
+        },
+    },
+
+    # Model Router — named presets used by /router. A preset picks between a
+    # cheap model (used by default) and a stronger reasoning model (used only
+    # when the configured heuristics say a turn warrants it). Unlike MoA
+    # above, a router preset never calls more than one model per turn — it
+    # is a single-model cascade, not an ensemble — so escalating costs
+    # nothing beyond choosing a different target for the one real API call.
+    "router": {
+        "default_preset": "default",
+        "active_preset": "",
+        "presets": {
+            "default": {
+                "cheap_model": {"provider": "openrouter", "model": "deepseek/deepseek-v3.2"},
+                "reasoning_model": {"provider": "openrouter", "model": "anthropic/claude-opus-4.8"},
+                # Once a turn escalates, stay on reasoning_model for the rest
+                # of the session instead of re-evaluating (and potentially
+                # downgrading) every turn.
+                "sticky": True,
+                "escalation_rules": {
+                    # Escalate when the latest user message is at least this
+                    # many characters.
+                    "message_length_threshold": 800,
+                    # Escalate when the latest user message contains a
+                    # ``` code fence or a traceback/stack-trace shape.
+                    "code_block_present": True,
+                    # Escalate when the latest user message contains any of
+                    # these keywords (case-insensitive substring match).
+                    "tool_keywords": ["refactor", "architecture", "debug", "design", "why does"],
+                    # Escalate when a tool call referencing one of these
+                    # skill names has occurred in the conversation.
+                    "heavy_skills": ["axolotl", "plan"],
+                    # Escalate when the conversation's rough estimated token
+                    # count (~4 chars/token) reaches this many tokens.
+                    "context_tokens_threshold": 20000,
+                },
                 "enabled": True,
             }
         },
@@ -5230,7 +5277,7 @@ _KNOWN_ROOT_KEYS = {
     "_config_version", "model", "providers", "fallback_model",
     "fallback_providers", "credential_pool_strategies", "toolsets",
     "agent", "terminal", "display", "compression", "delegation",
-    "auxiliary", "moa", "custom_providers", "context", "memory", "gateway",
+    "auxiliary", "moa", "router", "custom_providers", "context", "memory", "gateway",
     "sessions", "streaming", "updates", "mcp_servers",
 }
 

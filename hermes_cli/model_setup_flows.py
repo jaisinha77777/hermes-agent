@@ -281,6 +281,97 @@ def _model_flow_moa(config, current_model=""):
     _print_moa_preset(selected_name, preset)
 
 
+def _print_router_preset(name: str, preset: dict) -> None:
+    """Print the cheap/reasoning model breakdown for a router preset."""
+    print(f"  Preset: {name}")
+    cheap = preset.get("cheap_model") or {}
+    reasoning = preset.get("reasoning_model") or {}
+    print(f"  Cheap model:     {cheap.get('provider')}:{cheap.get('model')}")
+    print(f"  Reasoning model: {reasoning.get('provider')}:{reasoning.get('model')}")
+    print(f"  Sticky:          {preset.get('sticky', True)}")
+
+
+def _model_flow_router(config, current_model=""):
+    """Model Router virtual provider: pick a preset, then persist it.
+
+    Mirrors _model_flow_moa — the router is a virtual provider whose presets
+    reference already-configured providers, so there is no credential step.
+    """
+    from hermes_cli.auth import _save_model_choice, deactivate_provider
+    from hermes_cli.config import load_config, save_config
+    from hermes_cli.router_config import normalize_router_config
+
+    router = normalize_router_config(config.get("router") if isinstance(config, dict) else {})
+    presets = router.get("presets") or {}
+    if not presets:
+        print("No router presets configured. Add one under `router:` in config.yaml first.")
+        return
+
+    names = list(presets.keys())
+    default_name = router.get("default_preset") or names[0]
+
+    rows = []
+    for n in names:
+        cheap = (presets[n].get("cheap_model") or {})
+        reasoning = (presets[n].get("reasoning_model") or {})
+        cheap_label = f"{cheap.get('provider')}:{cheap.get('model')}" if cheap else ""
+        reasoning_label = f"{reasoning.get('provider')}:{reasoning.get('model')}" if reasoning else ""
+        suffix = "  ← default" if n == default_name else ""
+        rows.append(f"{n}  (cheap {cheap_label}, escalates to {reasoning_label}){suffix}")
+
+    default_idx = names.index(default_name) if default_name in names else 0
+
+    try:
+        from hermes_cli.setup import _curses_prompt_choice
+
+        idx = _curses_prompt_choice("Select a Model Router preset:", rows, default_idx)
+    except Exception:
+        print("Select a Model Router preset:")
+        for i, row in enumerate(rows, 1):
+            marker = "→" if (i - 1) == default_idx else " "
+            print(f"  {marker} {i}. {row}")
+        try:
+            raw = input(f"  Choice [1-{len(rows)}]: ").strip()
+        except (KeyboardInterrupt, EOFError):
+            print("No change.")
+            return
+        if not raw:
+            idx = default_idx
+        else:
+            try:
+                idx = max(0, min(len(rows) - 1, int(raw) - 1))
+            except ValueError:
+                print("No change.")
+                return
+
+    if idx is None or idx < 0:
+        print("No change.")
+        return
+
+    selected_name = names[idx]
+    preset = presets[selected_name]
+
+    cfg = load_config()
+    model = cfg.get("model")
+    if not isinstance(model, dict):
+        model = {"default": model} if model else {}
+        cfg["model"] = model
+    model["default"] = selected_name
+    model["provider"] = "router"
+    # Router is a virtual local provider — drop any stale endpoint credentials
+    # and base_url so auto-resolution doesn't keep pointing at the previous
+    # real provider.
+    clear_model_endpoint_credentials(model, clear_api_mode=True)
+    model.pop("base_url", None)
+    save_config(cfg)
+    _save_model_choice(selected_name)
+    deactivate_provider()
+
+    print()
+    print(f"Default model set to: {selected_name} (via Model Router)")
+    _print_router_preset(selected_name, preset)
+
+
 def _model_flow_nous(config, current_model="", args=None):
     """Nous Portal provider: ensure logged in, then pick model."""
     from hermes_cli.auth import (

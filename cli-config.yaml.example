@@ -198,6 +198,57 @@ model:
 # worktree_sync: false  # Branch from local HEAD (offline / pinned base)
 
 # =============================================================================
+# Model Router Configuration
+# =============================================================================
+# Router is a virtual model provider — the inverse of Mixture of Agents (see
+# the moa section documented in website/docs/user-guide/features/mixture-of-
+# agents.md). Instead of fanning out to multiple models every turn, it
+# dispatches each turn to a cheap model by default and escalates to a
+# stronger reasoning model only when a deterministic, heuristic check on the
+# turn says it's warranted — no extra LLM call, so evaluating the heuristic
+# never itself eats into the savings.
+#
+# Select a preset the same way as any other model: `/model default --provider
+# router`, or toggle it for the session with `/router on [preset]` / `/router
+# off` / `/router status` (CLI only for now).
+#
+# router:
+#   default_preset: "default"
+#   presets:
+#     default:
+#       cheap_model:
+#         provider: "openrouter"
+#         model: "deepseek/deepseek-v3.2"
+#       reasoning_model:
+#         provider: "openrouter"
+#         model: "anthropic/claude-opus-4.8"
+#       # Once a turn escalates, stay on reasoning_model for the rest of the
+#       # session instead of re-evaluating (and potentially downgrading)
+#       # every turn.
+#       sticky: true
+#       escalation_rules:
+#         # Escalate when the latest user message is at least this many characters.
+#         message_length_threshold: 800
+#         # Escalate when the latest user message contains a ``` code fence
+#         # or a traceback/stack-trace shape.
+#         code_block_present: true
+#         # Escalate when the latest user message contains any of these
+#         # keywords (case-insensitive substring match).
+#         tool_keywords: ["refactor", "architecture", "debug", "design", "why does"]
+#         # Escalate when a tool call referencing one of these skill names
+#         # has occurred in the conversation.
+#         heavy_skills: ["axolotl", "plan"]
+#         # Escalate when the conversation's rough estimated token count
+#         # (~4 chars/token) reaches this many tokens.
+#         context_tokens_threshold: 20000
+#       enabled: true
+#
+# Set any rule to null/0/empty to disable just that signal without disabling
+# routing altogether. Add more presets under `presets:` the same way as MoA
+# presets, and set `default_preset` to pick which one `/router on` and a bare
+# `/model <preset>` (matching an enabled preset name) resolve to.
+
+# =============================================================================
 # Terminal Tool Configuration
 # =============================================================================
 # Choose ONE of the following terminal configurations by uncommenting it.

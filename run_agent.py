@@ -4117,7 +4117,7 @@ class AIAgent:
         from unittest.mock import Mock
 
         primary_client = self._ensure_primary_openai_client(reason=reason)
-        if self.provider == "moa":
+        if self.provider in ("moa", "router"):
             return primary_client
         if isinstance(primary_client, Mock):
             return primary_client

@@ -1595,6 +1595,50 @@ def anthropic_prompt_cache_policy(
             logger.debug("MoA aggregator cache-policy resolution failed: %s", _moa_exc)
         return False, False
 
+    # Router virtual provider: same rationale as the MoA branch above — the
+    # agent's model/provider are the preset name and "router", so resolve the
+    # policy against the preset's cheap_model (the model most turns actually
+    # dispatch to). This runs once at session/client construction time, before
+    # any turn has run, so it cannot know a not-yet-made per-turn cheap vs
+    # reasoning decision; a turn that escalates to reasoning_model keeps
+    # whichever layout cheap_model resolved to. Known v1 limitation — getting
+    # this exactly right per turn would need cache-policy re-evaluation
+    # inside RouterChatCompletions.create(), after message decoration has
+    # already happened, which is out of scope here.
+    if eff_provider.strip().lower() == "router":
+        try:
+            from hermes_cli.config import load_config as _load_router_cfg
+            from hermes_cli.router_config import resolve_router_preset
+            from hermes_cli.runtime_provider import resolve_runtime_provider
+
+            _preset = resolve_router_preset(
+                _load_router_cfg().get("router") or {}, eff_model or None
+            )
+            _cheap = _preset.get("cheap_model") or {}
+            _cheap_provider = str(_cheap.get("provider") or "").strip()
+            _cheap_model = str(_cheap.get("model") or "").strip()
+            if _cheap_provider and _cheap_model:
+                _cheap_base_url = ""
+                _cheap_api_mode = ""
+                try:
+                    _rt = resolve_runtime_provider(
+                        requested=_cheap_provider, target_model=_cheap_model
+                    )
+                    _cheap_base_url = _rt.get("base_url") or ""
+                    _cheap_api_mode = _rt.get("api_mode") or ""
+                except Exception:
+                    pass
+                return anthropic_prompt_cache_policy(
+                    agent,
+                    provider=_cheap_provider,
+                    base_url=_cheap_base_url,
+                    api_mode=_cheap_api_mode,
+                    model=_cheap_model,
+                )
+        except Exception as _router_exc:  # pragma: no cover - defensive
+            logger.debug("Router cache-policy resolution failed: %s", _router_exc)
+        return False, False
+
     model_lower = eff_model.lower()
     provider_lower = eff_provider.lower()
     is_claude = "claude" in model_lower
@@ -1925,6 +1969,18 @@ def switch_model(agent, new_model, new_provider, api_key='', base_url='', api_mo
             agent.base_url = "moa://local"
             agent._client_kwargs = {}
             agent.client = MoAClient(agent.model or "default")
+        elif (new_provider or "").strip().lower() == "router":
+            from agent.router_loop import RouterClient
+
+            # Router is a virtual chat-completions-only provider — same
+            # rationale as the moa branch above: pin chat_completions so the
+            # primary call always goes through RouterClient.chat.completions
+            # instead of falling through to the router://local placeholder.
+            agent.api_mode = "chat_completions"
+            agent.api_key = api_key or "router-virtual-provider"
+            agent.base_url = "router://local"
+            agent._client_kwargs = {}
+            agent.client = RouterClient(agent.model or "default")
         elif api_mode == "anthropic_messages":
             from agent.anthropic_adapter import (
                 build_anthropic_client,

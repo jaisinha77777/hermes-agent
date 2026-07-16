@@ -892,6 +892,16 @@ def init_agent(
         agent.base_url = "moa://local"
         if not agent.quiet_mode:
             print(f"🤖 AI Agent initialized with MoA preset: {agent.model}")
+    elif agent.provider == "router":
+        from agent.router_loop import RouterClient
+
+        agent.api_mode = "chat_completions"
+        agent.client = RouterClient(agent.model or "default")
+        agent._client_kwargs = {}
+        agent.api_key = api_key or "router-virtual-provider"
+        agent.base_url = "router://local"
+        if not agent.quiet_mode:
+            print(f"🤖 AI Agent initialized with Router preset: {agent.model}")
     elif agent.api_mode == "bedrock_converse":
         # AWS Bedrock — uses boto3 directly, no OpenAI client needed.
         # Region is extracted from the base_url or defaults to us-east-1.

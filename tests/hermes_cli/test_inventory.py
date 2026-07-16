@@ -193,7 +193,12 @@ def test_build_models_payload_returns_expected_shape():
     assert payload["provider"] == "openrouter"
     assert payload["providers"][0]["slug"] == "moa"
     assert payload["providers"][0]["models"] == ["default"]
-    assert payload["providers"][1:] == rows
+    # Router is a second virtual provider prepended right after moa (see
+    # build_models_payload's ordering comment) — everything else is
+    # unchanged from what list_authenticated_providers returned.
+    assert payload["providers"][1]["slug"] == "router"
+    assert payload["providers"][1]["models"] == ["default"]
+    assert payload["providers"][2:] == rows
 
 
 def test_build_models_payload_does_not_call_provider_model_ids():

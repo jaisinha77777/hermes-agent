@@ -288,6 +288,11 @@ def _dispatch_nonstreaming_api_request(agent, api_kwargs: dict, *, make_client):
         # in-process MoAClient facade. Do not rebuild a request-local
         # OpenAI client from the virtual runtime metadata.
         return agent.client.chat.completions.create(**api_kwargs)
+    if agent.provider == "router":
+        # Router is a virtual chat-completions provider backed by the
+        # in-process RouterClient facade — same rationale as the moa branch
+        # above.
+        return agent.client.chat.completions.create(**api_kwargs)
     request_client = make_client("chat_completion_request")
     return request_client.chat.completions.create(**api_kwargs)
 
@@ -296,14 +301,15 @@ def should_use_direct_api_call(agent) -> bool:
     """Whether a cron OpenAI-wire request should skip the interrupt worker.
 
     Issue #62151 is specific to OpenRouter's chat-completions path inside the
-    gateway cron thread stack. Keep native/Codex/Bedrock/MoA transports on their
-    established workers: their cancellation and client ownership differ, and
-    the report provides no evidence that those paths share the pre-HTTP wedge.
+    gateway cron thread stack. Keep native/Codex/Bedrock/MoA/Router transports
+    on their established workers: their cancellation and client ownership
+    differ, and the report provides no evidence that those paths share the
+    pre-HTTP wedge.
     """
     return (
         getattr(agent, "platform", None) == "cron"
         and getattr(agent, "api_mode", None) == "chat_completions"
-        and getattr(agent, "provider", None) != "moa"
+        and getattr(agent, "provider", None) not in ("moa", "router")
     )
 
 

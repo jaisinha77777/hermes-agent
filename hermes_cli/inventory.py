@@ -181,6 +181,14 @@ def build_models_payload(
         probe_current_custom_provider=probe_current_custom_provider,
     )
 
+    # Router is prepended first so the moa prepend below (which runs last)
+    # keeps moa as the leading row — preserves the pre-existing "moa is
+    # always providers[0]" ordering for callers that depend on it, with
+    # router landing right after at providers[1].
+    router_row = _router_provider_row(ctx.current_provider)
+    if router_row is not None:
+        rows = [router_row] + [r for r in rows if str(r.get("slug", "")).lower() != "router"]
+
     moa_row = _moa_provider_row(ctx.current_provider)
     if moa_row is not None:
         rows = [moa_row] + [r for r in rows if str(r.get("slug", "")).lower() != "moa"]
@@ -400,6 +408,12 @@ def _filter_explicit_provider_rows(rows: list[dict], ctx: ConfigContext) -> list
             if _raw_config_has_enabled_moa_preset():
                 kept.append(row)
             continue
+        if slug == "router":
+            # Same rationale as the moa branch above, applied to the router
+            # virtual provider.
+            if _raw_config_has_enabled_router_preset():
+                kept.append(row)
+            continue
         if is_provider_explicitly_configured(slug):
             kept.append(row)
     return kept
@@ -447,6 +461,43 @@ def _raw_config_has_enabled_moa_preset() -> bool:
         "fanout",
     }
     return any(key in moa for key in legacy_keys) and bool(moa.get("enabled", True))
+
+
+def _raw_config_has_enabled_router_preset() -> bool:
+    """Return True when the user's raw config explicitly enables the router.
+
+    Mirrors ``_raw_config_has_enabled_moa_preset`` — ``load_config()``
+    includes ``DEFAULT_CONFIG["router"].presets.default`` for everyone, so
+    explicit-only pickers must not treat that default as a user choice, but
+    should keep the router visible once the user has saved at least one
+    enabled preset (or an older flat router config) in their own config.yaml.
+    """
+    try:
+        from hermes_cli.config import read_raw_config
+
+        raw = read_raw_config()
+    except Exception:
+        return False
+
+    if not isinstance(raw, dict):
+        return False
+    router = raw.get("router")
+    if not isinstance(router, dict):
+        return False
+
+    presets = router.get("presets")
+    if isinstance(presets, dict):
+        for name, preset in presets.items():
+            if not str(name or "").strip():
+                continue
+            if not isinstance(preset, dict):
+                return True
+            if preset.get("enabled", True):
+                return True
+        return False
+
+    legacy_keys = {"cheap_model", "reasoning_model", "sticky", "escalation_rules"}
+    return any(key in router for key in legacy_keys) and bool(router.get("enabled", True))
 
 
 def _apply_picker_hints(rows: list[dict]) -> None:
@@ -622,6 +673,38 @@ def _moa_provider_row(current_provider: str = "") -> dict | None:
             "authenticated": True,
             "auth_type": "virtual",
             "warning": "Aggregator acts as the selected model; references provide analysis before each call.",
+        }
+    except Exception:
+        return None
+
+
+def _router_provider_row(current_provider: str = "") -> dict | None:
+    """Build the virtual ``router`` provider row for model pickers.
+
+    Shared by the CLI inventory (:func:`build_models_payload`) and the gateway
+    picker path (:func:`hermes_cli.model_switch.list_picker_providers`) so the
+    row shape stays in one place. Returns ``None`` when no router presets
+    exist. Mirrors :func:`_moa_provider_row`.
+    """
+    try:
+        from hermes_cli.config import load_config
+        from hermes_cli.router_config import normalize_router_config
+
+        cfg = normalize_router_config(load_config().get("router") or {})
+        models = list(cfg.get("presets", {}).keys())
+        if not models:
+            return None
+        return {
+            "slug": "router",
+            "name": "Model Router",
+            "is_current": (current_provider or "").lower() == "router",
+            "is_user_defined": False,
+            "models": models,
+            "total_models": len(models),
+            "source": "virtual",
+            "authenticated": True,
+            "auth_type": "virtual",
+            "warning": "Cheap model acts by default; escalates to the reasoning model when a turn's heuristics say it's warranted.",
         }
     except Exception:
         return None

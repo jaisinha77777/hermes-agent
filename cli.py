@@ -8910,6 +8910,91 @@ class HermesCLI(CLIAgentSetupMixin, CLICommandsMixin):
             self._pending_moa_disable_after_turn = True
             self._pending_agent_seed = payload
             _cprint(f"  MoA one-shot queued with preset {preset}; previous model will be restored after this turn.")
+        elif canonical == "router":
+            # /router on|off|status — a persistent session toggle, unlike
+            # /moa's one-shot sugar. "on" switches the session onto the
+            # router virtual provider (cheap model by default, escalating
+            # per turn per config.yaml's router.escalation_rules) and stays
+            # there until "off" restores the prior model.
+            from hermes_cli.router_config import (
+                exact_router_preset_name,
+                normalize_router_config,
+                router_usage,
+            )
+
+            parts = cmd_original.split(None, 2)
+            sub = parts[1].strip().lower() if len(parts) > 1 else ""
+            router_cfg = self.config.get("router") if isinstance(self.config, dict) else {}
+            normalized = normalize_router_config(router_cfg)
+
+            if sub == "on":
+                preset_arg = parts[2].strip() if len(parts) > 2 else ""
+                if preset_arg:
+                    preset_name = exact_router_preset_name(normalized, preset_arg)
+                    if preset_name is None:
+                        _cprint(f"  Router preset '{preset_arg}' was not found (or is disabled). Check the `router:` section of config.yaml.")
+                        return True
+                else:
+                    preset_name = normalized["default_preset"]
+                if getattr(self, "provider", None) != "router":
+                    self._router_restore_model = {
+                        "requested_provider": getattr(self, "requested_provider", None),
+                        "provider": getattr(self, "provider", None),
+                        "model": getattr(self, "model", None),
+                        "api_key": getattr(self, "api_key", None),
+                        "base_url": getattr(self, "base_url", None),
+                        "api_mode": getattr(self, "api_mode", None),
+                    }
+                self.requested_provider = "router"
+                self.provider = "router"
+                self.model = preset_name
+                self.api_key = "router-virtual-provider"
+                self.base_url = "router://local"
+                self.api_mode = "chat_completions"
+                self.agent = None
+                _cprint(
+                    f"  Router enabled with preset '{preset_name}'. Cheap model acts by "
+                    "default; escalates to the reasoning model per turn based on "
+                    "config.yaml's router.escalation_rules. Use /router off to restore "
+                    "your previous model."
+                )
+            elif sub == "off":
+                if getattr(self, "provider", None) != "router":
+                    _cprint("  Router is not active.")
+                    return True
+                restore = getattr(self, "_router_restore_model", None)
+                if restore:
+                    for _key, _value in restore.items():
+                        setattr(self, _key, _value)
+                    self._router_restore_model = None
+                    self.agent = None
+                    _cprint(f"  Router disabled; restored {self.provider}:{self.model}.")
+                else:
+                    _cprint(
+                        "  Router is still active — no prior model was recorded to "
+                        "restore (it may have been selected via /model). Use "
+                        "/model <name> --provider <provider> to switch away from it."
+                    )
+            elif sub == "status":
+                active = getattr(self, "provider", None) == "router"
+                preset_name = self.model if (active and self.model in normalized["presets"]) else normalized["default_preset"]
+                preset = normalized["presets"].get(preset_name) or normalized["presets"][normalized["default_preset"]]
+                cheap = preset.get("cheap_model", {})
+                reasoning = preset.get("reasoning_model", {})
+                _cprint(f"  Router: {'ON' if active else 'off'}")
+                _cprint(f"  Preset: {preset_name}")
+                _cprint(f"  Cheap model:     {cheap.get('provider')}:{cheap.get('model')}")
+                _cprint(f"  Reasoning model: {reasoning.get('provider')}:{reasoning.get('model')}")
+                _cprint(f"  Sticky: {preset.get('sticky', True)}")
+                if active:
+                    _agent = getattr(self, "agent", None)
+                    _client = getattr(_agent, "client", None) if _agent is not None else None
+                    _cprint(f"  Escalated this session: {bool(getattr(_client, 'escalated', False))}")
+                    _tier = getattr(_client, "last_route_tier", None)
+                    if _tier:
+                        _cprint(f"  Last turn routed to: {_tier}")
+            else:
+                _cprint(f"  {router_usage()}")
         elif canonical == "subgoal":
             self._handle_subgoal_command(cmd_original)
         elif canonical == "skin":

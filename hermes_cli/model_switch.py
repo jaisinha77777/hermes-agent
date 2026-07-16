@@ -853,6 +853,7 @@ def switch_model(
     new_model = raw_input.strip()
     target_provider = current_provider
     resolved_moa_preset = False
+    resolved_router_preset = False
 
     # =================================================================
     # PATH A: Explicit --provider given
@@ -895,6 +896,14 @@ def switch_model(
                 from hermes_cli.moa_config import normalize_moa_config
 
                 new_model = normalize_moa_config(load_config().get("moa") or {})["default_preset"]
+            except Exception:
+                new_model = "default"
+        if target_provider == "router" and not new_model:
+            try:
+                from hermes_cli.config import load_config
+                from hermes_cli.router_config import normalize_router_config
+
+                new_model = normalize_router_config(load_config().get("router") or {})["default_preset"]
             except Exception:
                 new_model = "default"
 
@@ -992,13 +1001,27 @@ def switch_model(
                 resolved_moa_preset = True
                 alias_result = None
             else:
-                alias_result = resolve_alias(raw_input, current_provider)
+                from hermes_cli.router_config import (
+                    exact_router_preset_name,
+                    normalize_router_config,
+                )
+
+                _router_cfg = normalize_router_config(load_config().get("router") or {})
+                _router_match = exact_router_preset_name(_router_cfg, raw_input)
+                if _router_match:
+                    target_provider = "router"
+                    new_model = _router_match
+                    resolved_alias = ""
+                    resolved_router_preset = True
+                    alias_result = None
+                else:
+                    alias_result = resolve_alias(raw_input, current_provider)
         except Exception:
             alias_result = resolve_alias(raw_input, current_provider)
 
         # --- Step a: Try alias resolution on current provider ---
 
-        if resolved_moa_preset:
+        if resolved_moa_preset or resolved_router_preset:
             pass
         elif alias_result is not None:
             target_provider, new_model, resolved_alias = alias_result
@@ -1033,7 +1056,7 @@ def switch_model(
                             f"Try specifying the full model name."
                         ),
                     )
-            elif not resolved_moa_preset:
+            elif not resolved_moa_preset and not resolved_router_preset:
                 # --- Step c: On aggregator, convert vendor:model to vendor/model ---
                 # Only convert when there's no slash — a slash means the name
                 # is already in vendor/model format and the colon is a variant
@@ -2435,6 +2458,23 @@ def _prepend_moa_picker_provider(providers: List[dict], current_provider: str = 
         return providers
 
 
+def _prepend_router_picker_provider(providers: List[dict], current_provider: str = "") -> List[dict]:
+    """Add the virtual router provider row used by interactive model pickers.
+
+    Mirrors :func:`_prepend_moa_picker_provider` — reuses the inventory's
+    single row builder so the row shape stays defined in one place.
+    """
+    try:
+        from hermes_cli.inventory import _router_provider_row
+
+        router_row = _router_provider_row(current_provider)
+        if router_row is None:
+            return providers
+        return [router_row] + [p for p in providers if str(p.get("slug", "")).lower() != "router"]
+    except Exception:
+        return providers
+
+
 def list_picker_providers(
     current_provider: str = "",
     current_base_url: str = "",
@@ -2443,6 +2483,7 @@ def list_picker_providers(
     max_models: int | None = None,
     current_model: str = "",
     include_moa: bool = False,
+    include_router: bool = False,
 ) -> List[dict]:
     """Interactive-picker variant of :func:`list_authenticated_providers`.
 
@@ -2473,6 +2514,10 @@ def list_picker_providers(
         max_models=max_models,
         current_model=current_model,
     )
+    # Router prepended first so the moa prepend below (applied last) keeps
+    # moa as the leading row, matching build_models_payload's ordering.
+    if include_router:
+        providers = _prepend_router_picker_provider(providers, current_provider=current_provider)
     if include_moa:
         providers = _prepend_moa_picker_provider(providers, current_provider=current_provider)
 

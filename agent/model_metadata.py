@@ -2098,6 +2098,35 @@ def get_model_context_length(
             logger.debug("MoA aggregator context-length resolution failed", exc_info=True)
         # Fall through to the generic default if aggregator resolution failed.
 
+    # 0a-router. Router virtual provider — ``model`` is a preset name, not a
+    # real model, so every probe below would miss and fall through to the
+    # 256K default. Unlike MoA's fixed aggregator, the router's acting model
+    # varies per turn (cheap vs reasoning), so there is no single real model
+    # to resolve against; use cheap_model, which is both the common case and
+    # the more conservative (typically smaller) window — better to compress
+    # a bit early than overflow whichever model is actually acting this turn.
+    if (provider or "").strip().lower() == "router":
+        try:
+            from hermes_cli.config import load_config
+            from hermes_cli.router_config import resolve_router_preset
+            from hermes_cli.runtime_provider import resolve_runtime_provider
+
+            preset = resolve_router_preset(load_config().get("router") or {}, model)
+            cheap = preset.get("cheap_model") or {}
+            cheap_provider = str(cheap.get("provider") or "").strip()
+            cheap_model = str(cheap.get("model") or "").strip()
+            if cheap_model and cheap_provider and cheap_provider.lower() != "router":
+                rt = resolve_runtime_provider(requested=cheap_provider, target_model=cheap_model)
+                return get_model_context_length(
+                    cheap_model,
+                    base_url=rt.get("base_url", "") or "",
+                    api_key=rt.get("api_key", "") or "",
+                    provider=cheap_provider,
+                )
+        except Exception:
+            logger.debug("Router cheap-model context-length resolution failed", exc_info=True)
+        # Fall through to the generic default if cheap-model resolution failed.
+
     # 0b. custom_providers per-model override — check before any probe.
     # This closes the gap where /model switch and display paths used to fall
     # back to 128K despite the user having a per-model context_length set.

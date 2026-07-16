@@ -72,6 +72,7 @@ const sidebars: SidebarsConfig = {
             'user-guide/features/context-files',
             'user-guide/features/context-references',
             'user-guide/features/mixture-of-agents',
+            'user-guide/features/model-routing',
             'user-guide/features/personality',
             'user-guide/features/skins',
             'user-guide/features/plugins',
